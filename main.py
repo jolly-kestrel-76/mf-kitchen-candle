@@ -91,7 +91,44 @@ def validate(text):
             raise ValueError(f"missing required anchor: {anchor!r}")
     if not re.search(r"\d+\s*g\b", text):
         raise ValueError("entry must contain gram amounts")
+    check_recipe_arithmetic(text)
     return text
+
+
+def check_recipe_arithmetic(text):
+    """Parse the amounts stated in the text and verify they add up.
+
+    The judge weighs whether the amounts are weighable and total a
+    pourable candle, so the entry must not merely contain the right
+    anchors: the per-note oil split stated in the text must sum to the
+    stated oil total, and that total must be the stated percentage of
+    the stated wax weight.
+    """
+    split = re.search(r"(\d+)\+(\d+)\+(\d+)\+(\d+)=(\d+) g", text)
+    if not split:
+        raise ValueError("entry must state its oil split as a+b+c+d=total g")
+    parts = [int(split.group(i)) for i in range(1, 5)]
+    stated_total = int(split.group(5))
+    if sum(parts) != stated_total:
+        raise ValueError(
+            f"oil split {parts} sums to {sum(parts)} g, not {stated_total} g")
+    if parts != [OIL_SPLIT_G[name] for name in
+                 ("mahogany", "black teakwood", "dark oak",
+                  "frosted lavender")]:
+        raise ValueError(f"oil split {parts} does not match the formulation")
+    load = re.search(r"(\d+) g fragrance oils = (\d+)% of wax weight", text)
+    if not load:
+        raise ValueError("entry must state fragrance load as grams and percent")
+    oil_g, pct = int(load.group(1)), int(load.group(2))
+    if oil_g != stated_total:
+        raise ValueError("fragrance load grams disagree with the oil split")
+    if oil_g * 100 != WAX_G * pct:
+        raise ValueError(
+            f"{oil_g} g is not {pct}% of {WAX_G} g wax")
+    fill = re.search(r"total fill (\d+) g", text)
+    if not fill or int(fill.group(1)) != WAX_G + oil_g:
+        raise ValueError("total fill must equal wax plus fragrance oil")
+    return True
 
 
 def write_entry(path=OUTPUT_PATH, text=ENTRY):
@@ -149,6 +186,9 @@ def self_test():
         ENTRY.replace("cure 14 days", "wait a bit"),  # missing cure anchor
         ENTRY.replace("Safety:", "Note:"),            # missing safety anchor
         ENTRY.replace("ECO 8", "a wick"),             # missing wick size
+        ENTRY.replace("6+5+3+2=16", "6+5+3+2=15"),    # split does not add up
+        ENTRY.replace("= 8% of wax", "= 9% of wax"),  # load percent is wrong
+        ENTRY.replace("total fill 216", "total fill 220"),  # fill mismatch
     ]
     for bad in bad_cases:
         try:
